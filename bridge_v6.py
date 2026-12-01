@@ -33,7 +33,7 @@ def stop_requested(text):
 
 def addressed(text):
     tokens = words(text)
-    return bool(tokens) and (tokens[0] == "camillo" or tokens[:2] == ["ehi", "camillo"])
+    return bool(tokens) and (tokens[0] == "nomerobot" or tokens[:2] == ["ehi", "nomerobot"])
 
 
 def send_command(name, params=None):
@@ -83,7 +83,7 @@ def wav_bytes(pcm, rate):
 
 
 class Listener:
-    """Un decoder continuo; invio al PC solo dopo Camillo, stop anche sui parziali."""
+    """Un decoder continuo; invio al PC solo dopo nomerobot, stop anche sui parziali."""
     def __init__(self, recognizer, gate, jobs, rate, notify=print, clock=time.monotonic):
         self.recognizer, self.gate, self.jobs = recognizer, gate, jobs
         self.rate, self.notify, self.clock = rate, notify, clock
@@ -120,12 +120,12 @@ class Listener:
         now = self.clock()
         tokens = words(text)
         wake = addressed(text)
-        only_wake = tokens in (["camillo"], ["ehi", "camillo"])
+        only_wake = tokens in (["nomerobot"], ["ehi", "nomerobot"])
         if self.stopped:
             self.armed_until = 0
         elif only_wake:
             self.armed_until = now + 4.0
-            self.notify("Camillo in ascolto del comando")
+            self.notify("nomerobot in ascolto del comando")
         elif tokens and (wake or now < self.armed_until):
             if self.started is not None and now - self.started <= 8:
                 try:
@@ -134,7 +134,7 @@ class Listener:
                 except queue.Full:
                     self.notify("PC occupato: ripetere il comando dopo la risposta")
             else:
-                self.notify("Frase troppo lunga: ripetere Camillo e un comando breve")
+                self.notify("Frase troppo lunga: ripetere nomerobot e un comando breve")
             self.armed_until = 0
         self.buffer.clear()
         self.size = 0
@@ -198,7 +198,7 @@ class AudioRecovery:
         print(f"[audio] {reason}; stop inviato, audio vecchio scartato ({len(self.failures)}/3 in 10s)")
         if len(self.failures) >= 3:
             raise RuntimeError("Audio instabile: tre interruzioni in 10s. Controllare microfono/carico Jetson.")
-        print("[audio] Ascolto ripristinato. Ripetere Camillo e il comando; nessuna ripresa automatica.")
+        print("[audio] Ascolto ripristinato. Ripetere nomerobot e il comando; nessuna ripresa automatica.")
 
 def main():
     global RESPONSE_MAX_AGE_S
@@ -220,8 +220,8 @@ def main():
     if not args.model or not Path(args.model).is_dir():
         parser.error("Modello Vosk locale assente: vedere README_bridge_v3.md")
     model = Model(args.model)
-    if model.vosk_model_find_word("camillo") < 0:
-        parser.error("Il modello non contiene 'camillo': serve un vocabolario italiano che includa Camillo")
+    if model.vosk_model_find_word("nomerobot") < 0:
+        parser.error("Il modello non contiene 'nomerobot': serve un vocabolario italiano che includa nomerobot")
     device = int(args.device) if args.device and args.device.isdigit() else args.device
     rate = int(sd.query_devices(device, "input")["default_samplerate"])
     sd.check_input_settings(device=device, channels=1, dtype="int16", samplerate=rate)
@@ -268,7 +268,7 @@ def main():
     try:
         with sd.RawInputStream(samplerate=rate, blocksize=int(rate * 0.05), device=device,
                                dtype="int16", channels=1, callback=callback):
-            print("Ascolto continuo: 'Camillo, seguimi'; 'fermo' sempre locale. Ctrl+C per uscire.")
+            print("Ascolto continuo: 'nomerobot, seguimi'; 'fermo' sempre locale. Ctrl+C per uscire.")
             while not done.is_set():
                 if overflow.is_set():
                     recovery.recover(fault_reason[0], gate, listener, audio, jobs, overflow)
