@@ -1,31 +1,77 @@
 # YOLO Person Follow
 
-Sistema sperimentale per il rilevamento e il seguimento di una persona con Unitree G1, camera Intel RealSense e YOLO Pose. Il repository include anche un percorso vocale: un bridge sul robot acquisisce i comandi e un server sul PC li trascrive e interpreta.
+An experimental person-detection and following system for the Unitree G1, using an Intel RealSense camera and YOLO Pose. The repository also contains an optional voice-control path: a bridge running on the robot captures commands, a PC server transcribes and interprets them, and the follower executes the resulting action.
 
-> **Attenzione:** il movimento del robot è una funzione safety-critical. In `person_follow_v20.py` `DRY_RUN = True` per impostazione predefinita: vengono stampati i comandi, ma non inviati al robot. Non disabilitare il dry-run finché configurazione, arresto e comportamento non sono stati verificati in un ambiente controllato. Il tracker segue un ID di tracking e una continuità geometrica; non riconosce l'identità di una persona.
+> **Safety:** robot motion is safety-critical. `person_follow_v20.py` sets `DRY_RUN = True` by default, so it prints motion commands without sending them to the robot. Do not disable dry-run until the setup, stop behavior, and motion have been evaluated in a controlled environment. The tracker follows a tracking ID using geometric continuity; it does not identify a person.
 
-## Componenti
+## Repository structure
 
-| File | Ruolo |
+| File | Purpose |
 | --- | --- |
-| `person_follow_v20.py` | Acquisisce immagini RGB e profondità, rileva pose con YOLO, stima posizione e bearing del target e calcola i comandi di locomozione. Espone un socket Unix per i comandi vocali. |
-| `server_5_with_follow.py` | Server FastAPI per l'audio: Whisper trascrive l'italiano e un'interpretazione diretta o Ollama converte la richiesta in un'azione. Espone `POST /process` e, se richiesto, `GET /audio/output`. |
-| `bridge_v6.py` | Bridge audio sul robot: Vosk rileva la wake word e le richieste, invia l'audio al server e inoltra le azioni al socket locale del follower. L'arresto è gestito localmente. |
-| `bridge_v6parlato.py` | Variante del bridge che riproduce anche le risposte audio del server. |
-| `persona_trovata.mp3`, `nessuno_trovato.mp3` | Feedback audio della ricerca vocale del follower. |
-| `bridge_v6parlato.py`, `bridge_v6.py` | Varianti alternative del bridge; avviarne una sola alla volta. |
+| `person_follow_v20.py` | Main robot-side follower. Captures color and depth frames, runs YOLO Pose and ByteTrack, estimates target geometry, manages tracking/search states, and computes locomotion commands. It also listens for commands on a Unix socket. |
+| `server_5_with_follow.py` | PC-side FastAPI audio service. Whisper transcribes Italian audio; direct phrase matching or Ollama maps a request to an action. Provides `POST /process` and, when requested, `GET /audio/output`. |
+| `bridge_v6.py` | Robot-side voice bridge. Vosk detects the wake word and local stop commands, sends recorded audio to the server, and forwards returned actions to the follower's Unix socket. It does not play spoken server replies. |
+| `bridge_v6parlato.py` | Alternative bridge that also plays spoken replies from the server. Run only one bridge at a time. |
+| `persona_trovata.mp3`, `nessuno_trovato.mp3` | Audio feedback used by the follower after a voice search succeeds or times out. |
 
-I nomi dei file e i commenti interni riflettono anche versioni precedenti del progetto; verificare sempre le opzioni e la compatibilità direttamente nello script utilizzato.
+The repository contains scripts from several iterations, and some comments or help messages refer to older version names. Check the selected script's options and behavior before deployment. The repository does not include a dependency lockfile, `requirements.txt`, or the deployment-specific `g1_speaker` module imported by the follower.
 
-## Workflow
+## How the system works
 
-Il percorso di tracking usa tre thread principali: acquisizione RealSense, inferenza YOLO Pose con tracking ByteTrack e ciclo di controllo a 15 Hz. Un watchdog arresta il movimento se uno dei thread smette di aggiornare il proprio avanzamento. Il bridge vocale è opzionale: il follower può essere eseguito anche senza inviare comandi vocali.
+The project can run in two modes:
 
-### 1. Dalla camera alla geometria del target
+1. **Vision-only following:** run `person_follow_v20.py`. The camera, inference, and control pipeline runs on the robot; a voice bridge and PC server are not required. The follower starts in `WAITING` and remains stopped until a command is received through its socket.
+2. **Voice-controlled following:** run the PC server and the robot follower, then optionally start one of the bridges. The bridge handles wake-word detection and local emergency-stop phrases; the server handles speech transcription and command interpretation; the follower remains the authority that validates commands and controls motion.
 
-I keypoint della persona sono ordinati per priorità (caviglie, ginocchia, anche, spalle). Per ciascun keypoint valido si campiona la profondità e si ricostruisce il punto 3D con gli intrinseci della camera. La conversione dal sistema RealSense `(destra, basso, avanti)` al sistema robot `(avanti, sinistra, alto)` applica la posa camera configurata nello script.
+```mermaid
+flowchart LR
+    Camera[RealSense RGB + depth] --> Capture[Capture thread]
+    Capture --> Inference[YOLO Pose + ByteTrack]
+    Inference --> Geometry[Target geometry and identity checks]
+    Geometry --> Control[15 Hz state machine and motion controller]
+    Control --> Robot[Unitree G1 locomotion]
+    Mic[Robot microphone] --> Bridge[Vosk voice bridge]
+    Bridge -->|WAV /process| Server[FastAPI + Whisper + optional Ollama]
+    Server -->|action JSON| Bridge
+    Bridge -->|JSON over Unix socket| Control
+    Control -->|search feedback audio| Robot
+```
 
-Indicando con $(x,y,z)$ il punto nel sistema ottico, con $\theta$ la depressione della camera e con $h$ la sua altezza, la trasformazione implementata è:
+### Vision and motion path
+
+`person_follow_v20.py` starts separate capture, inference, voice-listener, and watchdog threads, while the main loop runs the control state machine at 15 Hz. The camera is configured for aligned 640x480 color and depth streams. The inference thread processes new frames with YOLO Pose (`classes=[0]`) and ByteTrack, estimates a person's position from depth and pose keypoints, and publishes only results that still belong to the current target-selection epoch and are fresh enough. The control loop consumes the latest valid target measurement; it does not queue old camera frames for later motion.
+
+The geometric selector prioritizes ankle, knee, hip, then shoulder keypoints. It requires a single reliable candidate and five consecutive geometrically consistent frames before acquiring a new target. Once selected, the tracker does not silently switch to another person: an ID change, ambiguous candidates, or prolonged loss blocks that selection until a new `cerca` command resets it.
+
+The control state machine separates voice-level intent from internal tracking behavior:
+
+- **WAITING:** hold still until `segui` or `cerca` is received.
+- **FOLLOWING:** follow the selected track. A stale measurement stops translation. After a prolonged loss, the follower may rotate to reacquire the same track for up to 12 seconds.
+- **SEARCHING_VOICE:** `cerca` clears the prior selection and scans for up to 60 seconds. Once one target is acquired, the robot aligns to it, announces success, and returns to `WAITING`.
+- **MANUAL:** `walk_forward` and `turn` execute a bounded, timed motion, then return to `WAITING`.
+- **fermo:** stop, invalidate the current selection, and return to `WAITING`.
+
+The tracking search rotates at `0.6 rad/s`; automatic reacquisition during following has a 12-second timeout. Voice search has its own 60-second timeout and scans from a reset target state. A target found during voice search must be aligned within 5 degrees for 0.35 seconds before search completes. On timeout, the follower stops and plays `nessuno_trovato.mp3`; on success, it plays `persona_trovata.mp3`.
+
+### Voice command path
+
+The voice path is optional and consists of two scripts plus the follower's socket listener:
+
+1. The bridge continuously reads the microphone and runs a local Vosk recognizer. It forwards a command only after detecting the wake word **Camillo** (either with the command or immediately before it).
+2. Stop words such as `fermo`, `fermati`, `stop`, and `basta` are recognized locally, including in partial recognition results. The bridge invalidates outstanding requests and sends `fermo` without waiting for the PC server.
+3. For other utterances, the bridge sends a WAV recording to `POST /process` on the PC. The server transcribes Italian audio with Whisper. It handles known, complete phrases directly; otherwise, it asks the configured Ollama model for a supported tool/action. The server does not treat arbitrary model text as a movement command.
+4. The bridge rejects expired or invalidated responses, then sends a JSON command to `/tmp/g1_follow_voice.sock`. The follower validates the command and its numeric parameters before changing state. This keeps command interpretation separate from motion execution.
+5. `bridge_v6.py` uses non-verbal feedback and does not play the server's speech. `bridge_v6parlato.py` also downloads and plays the server's optional audio reply. Both bridges stop locally and invalidate pending responses on a stop command.
+
+By default, the bridge rejects a response older than 45 seconds (configurable from 1 to 120 seconds). The server's TTS is requested by the spoken bridge; a `fermo` action does not receive a spoken confirmation. Audio errors and invalid server responses should be treated as failures, not as evidence that an action was executed.
+
+## Mathematical workflow
+
+### 1. Camera coordinates to target geometry
+
+For each usable pose keypoint, the code samples a small depth patch and uses the RealSense intrinsics to reconstruct a 3D point in camera coordinates. It then transforms that point from RealSense `(right, down, forward)` coordinates to robot `(forward, left, up)` coordinates.
+
+Let $(x,y,z)$ be a point in the optical camera frame, $\theta$ the camera depression angle, and $h$ the camera height. The transform implemented in the code is:
 
 $$
 \begin{aligned}
@@ -35,39 +81,39 @@ z_r &= h-z\sin\theta-y\cos\theta.
 \end{aligned}
 $$
 
-La distanza orizzontale e il bearing rispetto all'asse frontale del robot sono:
+The horizontal distance and bearing relative to the robot's forward axis are:
 
 $$
 d=\sqrt{x_r^2+y_r^2},\qquad
 \beta=\operatorname{atan2}(y_r,x_r).
 $$
 
-Una misura è acquisibile entro `ACQUIRE_MAX_DIST = 3.0 m`. Durante l'acquisizione deve esserci un solo candidato geometrico affidabile per cinque frame consecutivi. La coerenza tra due posizioni successive richiede un intervallo $0<\Delta t\leq0.8\,\mathrm{s}$ e uno spostamento non superiore a:
+A candidate is within the acquisition range if $d\leq 3.0\,\mathrm{m}$ (`ACQUIRE_MAX_DIST`). New acquisition requires one reliable geometric candidate for five consecutive frames. Between consecutive candidate positions, the time interval must satisfy $0<\Delta t\leq0.8\,\mathrm{s}$ and displacement must not exceed:
 
 $$
 \Delta p_{\max}=\min(0.45,\;0.08+2\Delta t)\ \mathrm{m}.
 $$
 
-Se l'ID cambia, la traccia si interrompe troppo a lungo o la scena diventa ambigua, il follower non sceglie silenziosamente un'altra persona: resta fermo e richiede una nuova ricerca.
+If the tracker ID changes, the track is lost for too long, or multiple candidates make the scene ambiguous, the follower does not silently select someone else. It stops following that selection and requires a new search.
 
-### 2. Filtraggio e comando di inseguimento
+### 2. Filtering and following controller
 
-Bearing e distanza vengono filtrati con un esponenziale a costante temporale `FILTER_TAU_S = 0.06 s`. Per una misura nuova, il fattore di aggiornamento è:
+Distance and bearing are smoothed with an exponential filter with `FILTER_TAU_S = 0.06 s`. For each new measurement, the update factor and filtered value are:
 
 $$
 \alpha=1-e^{-\Delta t/\tau},\qquad
 \hat q_k=\hat q_{k-1}+\alpha(q_k-\hat q_{k-1}),
 $$
 
-con $q$ pari alla distanza o al bearing misurato e $\tau=0.06\,\mathrm{s}$. Il controller stima inoltre le variazioni recenti di distanza e bearing per compensare, in modo limitato, la latenza delle misure recenti.
+where $q$ is either the measured distance or bearing and $\tau=0.06\,\mathrm{s}$. The controller also estimates recent distance and bearing rates to compensate, within limits, for measurement latency. Prediction is used only for fresh measurements; missing measurements are not projected forward.
 
-La distanza desiderata è `TARGET_DIST = 0.60 m`, con una zona morta di `DEADBAND_DIST = 0.05 m`. L'errore longitudinale con zona morta è:
+The desired distance is `TARGET_DIST = 0.60 m`, with a `DEADBAND_DIST = 0.05 m` tolerance. The longitudinal error after applying the deadband is:
 
 $$
 e_d=\operatorname{sgn}(d-0.60)\max(|d-0.60|-0.05,0).
 $$
 
-Il controller proporzionale calcola velocità longitudinale, laterale e velocità angolare, saturandole ai limiti configurati:
+The nominal proportional controller calculates forward, lateral, and angular velocity, clipped to configured limits:
 
 $$
 \begin{aligned}
@@ -77,41 +123,29 @@ v_y &= \begin{cases}\operatorname{clip}(0.4\beta,-0.3,0.3),&d<0.90\\0,&d\geq0.90
 \end{aligned}
 $$
 
-Le velocità sono espresse in m/s e $\omega$ in rad/s. Se $|\beta|>30^\circ$, il robot ruota per riallinearsi e non trasla. Le uscite sono inoltre limitate nel loro tasso di variazione per rendere il movimento più fluido. I valori sono parametri del controller, non garanzie di prestazione o sicurezza.
+Here velocities are in m/s and $\omega$ is in rad/s. If $|\beta|>30^\circ$, translation is disabled while the robot turns to align. The implementation further applies bounded latency compensation and rate limits on changes in commanded velocity, so the equations above describe the nominal controller rather than every per-frame adjustment. These parameters are implementation values, not performance or safety guarantees.
 
-### 3. Stati di tracking e ricerca
+### 3. Freshness, loss handling, and watchdog
 
-- **WAITING:** fermo, in attesa di `segui` o `cerca`.
-- **FOLLOWING:** segue la traccia già selezionata. Se la misura diventa obsoleta, interrompe la traslazione; dopo una perdita prolungata può cercare la stessa traccia per un massimo di 12 s.
-- **SEARCHING_VOICE:** `cerca` azzera la selezione precedente e avvia una ricerca vocale fino a 60 s. La rotazione di ricerca è `0.6 rad/s`; quando trova un candidato, il robot si allinea e termina la ricerca.
-- **MANUAL:** `walk_forward` o `turn` esegue un movimento temporizzato, poi torna in attesa.
-- **fermo:** interrompe il movimento, invalida la selezione e torna a **WAITING**.
+The controller accepts target measurements only while they are fresh; following requires a measurement no more than 0.2 seconds old. A target may remain temporarily unavailable for up to the 0.8-second loss grace period. During this interval the robot stops translating. Automatic reacquisition can then scan for the previously selected ID; voice search instead clears the old ID and can acquire a new target. If the camera/inference/control pipeline stops making progress for more than `WATCHDOG_TIMEOUT_S = 1.5 s`, the watchdog sends zero velocity. This software watchdog does not replace a hardware emergency stop.
 
-Le misure sono considerate fresche solo entro le finestre temporali definite nel codice. Se il watchdog rileva un thread non aggiornato per più di 1.5 s, comanda velocità nulle. Il watchdog software non sostituisce un arresto di emergenza hardware.
+## Setup and running
 
-### 4. Percorso dei comandi vocali
+This repository does not include a `requirements.txt` or machine-specific deployment configuration. Install the dependencies, models, and SDKs required by each script using their upstream instructions and the hardware platform's requirements.
 
-Il bridge ascolta la wake word **Camillo** e riconosce l'arresto anche senza contattare il server. Le richieste vengono inviate al server FastAPI; Whisper produce una trascrizione e l'interpretazione restituisce un'azione supportata. Il bridge scarta risposte scadute o precedenti a un arresto, quindi invia al socket Unix `/tmp/g1_follow_voice.sock` un messaggio JSON con comando e parametri. Il follower valida il comando prima di aggiornare la macchina a stati.
+1. **PC/server:** install Python dependencies used by `server_5_with_follow.py`, including FastAPI, Uvicorn, Whisper, HTTPX, and Edge TTS. For requests that are not handled by direct phrase matching, the server expects Ollama on `localhost:11434` with model `qwen2.5:7b-instruct-q4_K_M`.
+2. **Robot/follower:** install dependencies used by `person_follow_v20.py`, including NumPy, `pyrealsense2`, Ultralytics, and Unitree SDK2. Connect and calibrate a RealSense camera. Provide `yolo11n-pose.engine`, or allow the script to load `yolo11n-pose.pt`. The imported `g1_speaker` module must also be made available in the runtime environment.
+3. Start the server on the PC, for example: `python3 server_5_with_follow.py` (listens on port 8000).
+4. Start the follower on the robot, passing the Unitree network interface: `python3 person_follow_v20.py <network_interface>`.
+5. Optionally, start **one** bridge on the robot. For example: `python3 bridge_v6.py --model <vosk_model_directory> --api-url http://<pc-ip>:8000`. `bridge_v6parlato.py` accepts similar options and also plays spoken replies.
+6. Verify logs, connectivity, stop behavior, and all motion in `DRY_RUN`. Enabling real movement requires responsible evaluation and supervision on the robot.
 
-Nel bridge senza parlato l'audio non viene riprodotto; la variante `bridge_v6parlato.py` riproduce invece la risposta del server. In entrambi i casi il bridge interrompe localmente il movimento quando rileva parole di arresto e invalida le risposte pendenti.
+Use `--list-devices` to list audio devices. See `python3 bridge_v6.py --help` for bridge options. The spoken bridge uses the same Vosk model and server URL options.
 
-## Avvio e configurazione
+## Limitations and operational notes
 
-Il progetto non include un `requirements.txt` né la configurazione delle macchine: dipendenze, modelli e SDK vanno installati secondo le rispettive istruzioni e in base all'hardware disponibile.
-
-1. Configurare il PC/server con Python e le dipendenze usate da `server_5_with_follow.py` (FastAPI, Uvicorn, Whisper, HTTPX ed Edge TTS). Per l'interpretazione non diretta, il server si aspetta Ollama su `localhost:11434` con il modello `qwen2.5:7b-instruct-q4_K_M`.
-2. Sul robot installare le dipendenze usate da `person_follow_v20.py`, tra cui NumPy, `pyrealsense2`, Ultralytics e Unitree SDK2. Preparare una camera RealSense e il modello `yolo11n-pose.engine` oppure consentire il caricamento di `yolo11n-pose.pt`. È inoltre importato `g1_speaker`, che deve essere disponibile nell'ambiente di esecuzione.
-3. Avviare il server sul PC, per esempio con `python3 server_5_with_follow.py` (ascolta sulla porta 8000).
-4. Sul robot, avviare il follower indicando l'interfaccia di rete Unitree: `python3 person_follow_v20.py <interfaccia_di_rete>`.
-5. Facoltativamente, avviare **un solo** bridge. Esempio: `python3 bridge_v6.py --model <cartella_modello_vosk> --api-url http://<ip-pc>:8000`. `bridge_v6parlato.py` accetta opzioni analoghe e usa anche la riproduzione audio.
-6. Verificare log, connessioni, arresto e comportamento in `DRY_RUN`. L'abilitazione del movimento reale richiede valutazione e supervisione responsabili sul robot.
-
-Per elencare i dispositivi audio del bridge, usare `--list-devices`. Le opzioni complete sono disponibili con `python3 bridge_v6.py --help`.
-
-## Limiti e note operative
-
-- La selezione è geometrica e basata sull'ID del tracker: non è riconoscimento biometrico o garanzia di identità persistente.
-- Confidenza YOLO, qualità dei keypoint, profondità e calibrazione camera influenzano la stima; le soglie euristiche vanno validate con dati e condizioni reali.
-- Parametri di inclinazione/altezza camera e target distance in `person_follow_v20.py` presuppongono il montaggio indicato nel codice.
-- Il server audio espone endpoint HTTP senza autenticazione nel codice mostrato: eseguirlo solo su una rete fidata e configurare le regole di rete di conseguenza.
-- Per problemi di movimento o sicurezza, privilegiare l'arresto hardware e non fare affidamento esclusivo su software, rete o riconoscimento vocale.
+- Target selection is geometric and based on a tracker ID; it is not biometric recognition and does not guarantee persistent identity.
+- YOLO confidence, keypoint quality, depth measurements, and camera calibration affect position estimates. The heuristic thresholds must be validated under real operating conditions.
+- Camera height/tilt and target distance settings assume the mounting geometry described in `person_follow_v20.py`.
+- The audio server endpoints shown here have no authentication. Run the server only on a trusted network and apply appropriate network restrictions.
+- Use the robot's hardware emergency stop for safety-critical situations. Do not rely solely on software, networking, or voice recognition.
