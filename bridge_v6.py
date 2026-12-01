@@ -1,4 +1,4 @@
-"""Bridge v5: Camillo + stop locale, TTS disattivato sul server v3.
+"""Bridge v5: NomeRobot + stop locale, TTS disattivato sul server v3.
 
 Dipendenze hardware importate solo in main. Vedi README_VOCE_V4.md.
 Nessuna chiamata alla SDK motoria e nessun download automatico di modelli.
