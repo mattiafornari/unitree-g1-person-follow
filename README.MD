@@ -1,4 +1,4 @@
-# YOLO Person Follow
+# Unitree G1 Person Follow
 
 An experimental person-detection and following system for the Unitree G1, using an Intel RealSense camera and YOLO Pose. The repository also contains an optional voice-control path: a bridge running on the robot captures commands, a PC server transcribes and interprets them, and the follower executes the resulting action.
 
@@ -85,7 +85,7 @@ The horizontal distance and bearing relative to the robot's forward axis are:
 
 $$
 d=\sqrt{x_r^2+y_r^2},\qquad
-\beta=\operatorname{atan2}(y_r,x_r).
+\beta=\mathrm{atan2}(y_r,x_r).
 $$
 
 A candidate is within the acquisition range if $d\leq 3.0\,\mathrm{m}$ (`ACQUIRE_MAX_DIST`). New acquisition requires one reliable geometric candidate for five consecutive frames. Between consecutive candidate positions, the time interval must satisfy $0<\Delta t\leq0.8\,\mathrm{s}$ and displacement must not exceed:
@@ -110,16 +110,16 @@ where $q$ is either the measured distance or bearing and $\tau=0.06\,\mathrm{s}$
 The desired distance is `TARGET_DIST = 0.60 m`, with a `DEADBAND_DIST = 0.05 m` tolerance. The longitudinal error after applying the deadband is:
 
 $$
-e_d=\operatorname{sgn}(d-0.60)\max(|d-0.60|-0.05,0).
+e_d=\mathrm{sgn}(d-0.60)\max(|d-0.60|-0.05,0).
 $$
 
 The nominal proportional controller calculates forward, lateral, and angular velocity, clipped to configured limits:
 
 $$
 \begin{aligned}
-v_x &= \operatorname{clip}(0.8e_d,-1.0,1.0),\\
-v_y &= \begin{cases}\operatorname{clip}(0.4\beta,-0.3,0.3),&d<0.90\\0,&d\geq0.90,\end{cases}\\
-\omega &= \operatorname{clip}(1.2\beta,-0.8,0.8).
+v_x &= \mathrm{clip}(0.8e_d,-1.0,1.0),\\
+v_y &= \begin{cases}\mathrm{clip}(0.4\beta,-0.3,0.3),&d<0.90\\0,&d\geq0.90,\end{cases}\\
+\omega &= \mathrm{clip}(1.2\beta,-0.8,0.8).
 \end{aligned}
 $$
 
