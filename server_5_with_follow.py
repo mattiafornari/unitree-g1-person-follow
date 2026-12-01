@@ -25,7 +25,7 @@ print("Whisper pronto.")
 
 # Prompt iniziale per Whisper: guida il riconoscimento verso il vocabolario robot
 WHISPER_PROMPT = (
-    "Camillo. Comandi per il robot: cammina avanti, gira a destra, gira a sinistra, "
+    "nomerobot. Comandi per il robot: cammina avanti, gira a destra, gira a sinistra, "
     "ruota, alzati, fermati, un metro, due metri, novanta gradi, "
     "seguimi, andiamo, vieni con me, cerca, cercami, guardati intorno, trova qualcuno, fermo."
 )
@@ -146,7 +146,7 @@ TOOLS = [
 def parse_direct_action(text):
     """Solo frasi complete note: non converte sottostringhe o frasi negate."""
     phrase = " ".join(re.findall(r"\w+", text.lower()))
-    phrase = re.sub(r"^(?:ehi )?camillo\b\s*", "", phrase)
+    phrase = re.sub(r"^(?:ehi )?nomerobot\b\s*", "", phrase)
     phrase = re.sub(r"^per favore\s+", "", phrase)
     phrase = re.sub(r"\s+per favore$", "", phrase)
     commands = {
