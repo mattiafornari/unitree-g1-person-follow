@@ -67,7 +67,7 @@ The tracking search rotates at `0.6 rad/s`; automatic reacquisition during follo
 
 The voice path is optional and consists of two scripts plus the follower's socket listener:
 
-1. The bridge continuously reads the microphone and runs a local Vosk recognizer. It forwards a command only after detecting the wake word **Camillo** (either with the command or immediately before it).
+1. The bridge continuously reads the microphone and runs a local Vosk recognizer. It forwards a command only after detecting the wake word **NomeRobot** (either with the command or immediately before it).
 2. Stop words such as `fermo`, `fermati`, `stop`, and `basta` are recognized locally, including in partial recognition results. The bridge invalidates outstanding requests and sends `fermo` without waiting for the PC server.
 3. For other utterances, the bridge sends a WAV recording to `POST /process` on the PC. The server transcribes Italian audio with Whisper. It handles known, complete phrases directly; otherwise, it asks the configured Ollama model for a supported tool/action. The server does not treat arbitrary model text as a movement command.
 4. The bridge rejects expired or invalidated responses, then sends a JSON command to `/tmp/g1_follow_voice.sock`. The follower validates the command and its numeric parameters before changing state. This keeps command interpretation separate from motion execution.
