@@ -1,5 +1,15 @@
 # Unitree G1 Person Follow
 
+[![Python](https://img.shields.io/badge/Python-3.x-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Ultralytics YOLO Pose](https://img.shields.io/badge/Ultralytics-YOLO%20Pose-111F68)](https://docs.ultralytics.com/)
+[![ByteTrack](https://img.shields.io/badge/Tracking-ByteTrack-5B4B8A)](https://github.com/ifzhang/ByteTrack)
+[![Unitree SDK2 Python](https://img.shields.io/badge/Unitree-SDK2%20Python-00AEEF)](https://github.com/unitreerobotics/unitree_sdk2_python)
+[![Intel RealSense](https://img.shields.io/badge/Intel-RealSense-0071C5)](https://www.intelrealsense.com/)
+[![FastAPI](https://img.shields.io/badge/API-FastAPI-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![Whisper](https://img.shields.io/badge/Speech-Whisper-412991)](https://github.com/openai/whisper)
+[![Ollama](https://img.shields.io/badge/LLM-Ollama-000000)](https://ollama.com/)
+[![Vosk](https://img.shields.io/badge/Offline%20speech-Vosk-4B8BBE)](https://alphacephei.com/vosk/)
+
 An experimental person-detection and following system for the Unitree G1, using an Intel RealSense camera and YOLO Pose. The repository also contains an optional voice-control path: a bridge running on the robot captures commands, a PC server transcribes and interprets them, and the follower executes the resulting action.
 
 > **Safety:** robot motion is safety-critical. `person_follow_v20.py` sets `DRY_RUN = True` by default, so it prints motion commands without sending them to the robot. Do not disable dry-run until the setup, stop behavior, and motion have been evaluated in a controlled environment. The tracker follows a tracking ID using geometric continuity; it does not identify a person.
